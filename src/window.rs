@@ -2466,6 +2466,7 @@ impl AppWindow {
             (id.clone(), (self.folders.get(id).map(|f| f.dir.clone()), link.clone()))
         }).collect();
         let native = click.native.clone();
+        let shift = window.modifiers().shift;
         let id = mods::new_overlay_id();
         let task_id = id.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -2473,7 +2474,7 @@ impl AppWindow {
                 let call = this.update_in(cx, |this, window, cx| {
                     this.link_errors.remove(name);
                     let dir = dir.ok_or_else(|| anyhow::anyhow!("no mod folder {name:?}"))?;
-                    let payload = json!({ "link": link, "source": source });
+                    let payload = json!({ "link": link, "source": source, "shift": shift });
                     Ok::<_, anyhow::Error>(mods::handle_link(name, &dir, &payload, window, cx))
                 });
                 async move {
@@ -9541,9 +9542,14 @@ export default class Fixture extends View {
         assert!(folder.to_string_lossy().starts_with(r"\\?\"));
         std::fs::write(folder.join("link.js"), r#"
             let calls = 0;
-            export async function handleLink({ key, delay, link }) {
+            export async function handleLink({ key, delay, link, shift }) {
                 if (++calls !== 1) throw new Error("reused a handler runtime");
                 if (link === "hang") await __sleep(60000);
+                if (link === "shift") {
+                    localStorage.setItem(`shift ${shift}`, true);
+                    await localStorage.flush();
+                    return "handled";
+                }
                 if (localStorage.getItem("view") !== "ready") throw new Error("missing live view storage");
                 if (delay) await __sleep(delay);
                 localStorage.setItem(key, key);
@@ -9593,6 +9599,18 @@ export default class Fixture extends View {
             assert!(this.link_tasks.is_empty());
             assert!(this.link_errors["viewer"].contains("did not answer within 30 seconds"));
         });
+
+        for shift in [true, false] {
+            cx.simulate_modifiers_change(gpui::Modifiers { shift, ..Default::default() });
+            view.update_in(cx, |this, window, cx| {
+                let click = crate::links::Click { handlers: vec![("viewer".into(), json!("shift"))], native: None };
+                this.handle_link("mod", "t1", &click, window, cx);
+            });
+            cx.run_until_parked();
+            view.update(cx, |this, _| assert!(this.link_errors.is_empty(), "{:?}", this.link_errors));
+            let store: serde_json::Value = serde_json::from_slice(&std::fs::read(home.join("data/viewer/store.json")).unwrap()).unwrap();
+            assert_eq!(store[format!("shift {shift}")], json!("true"), "{store}");
+        }
     }
 
     #[test]

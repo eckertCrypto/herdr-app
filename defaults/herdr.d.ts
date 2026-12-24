@@ -513,6 +513,8 @@ export interface LinkClick {
     tab: string | null;
     space: string | null;
   };
+  /** Shift was held as well, for a second way to open the link. */
+  shift: boolean;
 }
 
 /** Signature of the named handleLink export from link.js. */

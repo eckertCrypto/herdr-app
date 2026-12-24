@@ -1855,9 +1855,10 @@ fn mouse_mods(m: Modifiers) -> GhosttyMods {
     mods
 }
 
+/// Shift stays allowed: link mods hear about it and can open the link another way.
 fn link_mods(m: &Modifiers) -> bool {
     let key = if cfg!(target_os = "macos") { m.platform && !m.control } else { m.control && !m.platform };
-    key && !m.alt && !m.shift
+    key && !m.alt
 }
 
 fn local(g: &Grid, p: Point<Pixels>) -> (f32, f32) {
@@ -3965,6 +3966,47 @@ mod tests {
             cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
             assert!(!root.read_with(cx, |root, cx| root.text.read(cx).selected_text()).is_empty());
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn link_clicks_reach_their_mods_with_and_without_shift(cx: &mut gpui::TestAppContext) {
+        use gpui::*;
+
+        struct Root(Entity<super::TerminalView>, Vec<bool>);
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.0.clone())
+            }
+        }
+        cx.update(gpui_base::init);
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let terminal = cx.new(|cx| {
+                let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx);
+                let rules: Vec<crate::links::Rule> = serde_json::from_value(json!([{"kind":"file","pattern":"."}])).unwrap();
+                terminal.link_handlers.borrow_mut().push(("viewer".into(), rules.into()));
+                terminal.grid.borrow_mut().vt.write(b"see ./page.html here");
+                terminal
+            });
+            cx.subscribe_in(&terminal, window, |root: &mut Root, _, event, window, _| {
+                if matches!(event, super::TerminalEvent::Link(_)) { root.1.push(window.modifiers().shift); }
+            }).detach();
+            Root(terminal, Vec::new())
+        });
+        cx.run_until_parked();
+        let at = root.read_with(cx, |root, cx| {
+            let g = root.0.read(cx).grid.borrow();
+            point(g.origin.x + g.cell.width * 8., g.origin.y + g.cell.height * 0.5)
+        });
+        for modifiers in [
+            Modifiers { platform: true, ..Default::default() },
+            Modifiers { platform: true, shift: true, ..Default::default() },
+            Modifiers { shift: true, ..Default::default() },
+        ] {
+            cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+            cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
+        }
+        root.read_with(cx, |root, _| assert_eq!(root.1, [false, true]));
     }
 
     #[gpui::test]
