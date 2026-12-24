@@ -110,7 +110,8 @@ pub enum TerminalEvent {
     /// The program ended.
     Ended,
     /// Right-click where the program doesn't take the mouse: the pane menu.
-    ContextMenu(Point<Pixels>),
+    /// Where, and the link there as a menu mod gets it.
+    ContextMenu(Point<Pixels>, Option<serde_json::Value>),
     /// Something the person asked for failed: an error toast.
     Notice { title: String, body: String },
 }
@@ -1450,6 +1451,19 @@ impl TerminalView {
             });
         }));
         true
+    }
+
+    /// The link a right-click is on, for the menu. Not looked up under WSL, where that takes a
+    /// guest call.
+    fn menu_link(&self, pos: Point<Pixels>) -> Option<serde_json::Value> {
+        if crate::wsl::active().is_some() {
+            return None;
+        }
+        let remote = self.address.contains('/');
+        match self.link_at_with(pos, |path| Some(links::resolve(path, self.cwd.as_deref(), remote)))?.0 {
+            LinkTarget::External(click) => click.menu_link(),
+            LinkTarget::Terminal(_) => None,
+        }
     }
 
     fn open_link(target: LinkTarget, cx: &mut Context<Self>) {
@@ -3397,7 +3411,8 @@ impl Render for TerminalView {
                 if this.right_click_to_program && this.takes_mouse(ev.modifiers) {
                     this.mouse(GHOSTTY_MOUSE_ACTION_PRESS, Some(ev.button), ev.position, ev.modifiers);
                 } else {
-                    cx.emit(TerminalEvent::ContextMenu(ev.position));
+                    let link = this.menu_link(ev.position);
+                    cx.emit(TerminalEvent::ContextMenu(ev.position, link));
                 }
             }))
             .on_mouse_down(MouseButton::Middle, cx.listener(|this, ev: &MouseDownEvent, _, _cx| {
@@ -3973,7 +3988,7 @@ mod tests {
     fn link_clicks_reach_their_mods_with_and_without_shift(cx: &mut gpui::TestAppContext) {
         use gpui::*;
 
-        struct Root(Entity<super::TerminalView>, Vec<bool>);
+        struct Root(Entity<super::TerminalView>, Vec<bool>, Vec<Option<serde_json::Value>>);
         impl Render for Root {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div().size_full().child(self.0.clone())
@@ -3985,13 +4000,17 @@ mod tests {
                 let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx);
                 let rules: Vec<crate::links::Rule> = serde_json::from_value(json!([{"kind":"file","pattern":"."}])).unwrap();
                 terminal.link_handlers.borrow_mut().push(("viewer".into(), rules.into()));
-                terminal.grid.borrow_mut().vt.write(b"see ./page.html here");
+                terminal.grid.borrow_mut().vt.write(b"see ./page.html here\r\nor https://example.com/a now");
                 terminal
             });
             cx.subscribe_in(&terminal, window, |root: &mut Root, _, event, window, _| {
-                if matches!(event, super::TerminalEvent::Link(_)) { root.1.push(window.modifiers().shift); }
+                match event {
+                    super::TerminalEvent::Link(_) => root.1.push(window.modifiers().shift),
+                    super::TerminalEvent::ContextMenu(_, link) => root.2.push(link.clone()),
+                    _ => {}
+                }
             }).detach();
-            Root(terminal, Vec::new())
+            Root(terminal, Vec::new(), Vec::new())
         });
         cx.run_until_parked();
         let at = root.read_with(cx, |root, cx| {
@@ -4007,6 +4026,18 @@ mod tests {
             cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
         }
         root.read_with(cx, |root, _| assert_eq!(root.1, [false, true]));
+
+        // A right-click names the link it is on, a web address without any mod for it too.
+        let cell = root.read_with(cx, |root, cx| root.0.read(cx).grid.borrow().cell);
+        for at in [at, point(at.x, at.y + cell.height), point(at.x + cell.width * 25., at.y)] {
+            cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+            cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        }
+        root.read_with(cx, |root, _| assert_eq!(root.2, [
+            Some(json!({"kind": "file", "raw": "./page.html", "path": null})),
+            Some(json!({"kind": "url", "raw": "https://example.com/a", "url": "https://example.com/a"})),
+            None,
+        ]));
     }
 
     #[gpui::test]

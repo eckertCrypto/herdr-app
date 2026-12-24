@@ -442,6 +442,20 @@ fn native_click(native: Target) -> Click {
     Click { handlers: Vec::new(), native: Some(native) }
 }
 
+impl Click {
+    /// The link as the terminal's right-click menu gets it: as a link mod would, else what
+    /// Herdr itself would open.
+    pub fn menu_link(&self) -> Option<Value> {
+        if let Some((_, link)) = self.handlers.first() {
+            return Some(link.clone());
+        }
+        Some(match self.native.as_ref()? {
+            Target::Url(url) => json!({"kind": "url", "raw": url, "url": url}),
+            Target::File(path) => json!({"kind": "file", "raw": path.to_string_lossy(), "path": path.to_str()}),
+        })
+    }
+}
+
 /// Returns true when a mod handles the click and false when native opening can proceed.
 pub async fn dispatch<T, F>(
     handlers: impl IntoIterator<Item = (String, T)>,
