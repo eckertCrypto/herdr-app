@@ -1560,6 +1560,8 @@ impl TerminalView {
         }
         let active = self.link_handlers.borrow();
         let mut target = None;
+        // What the row alone says of a remote path: joined lines can't be checked here.
+        let mut own = None;
         use vt::LinkScan;
         let hit = g.vt.link_at(col, row, |text, at, scan| {
             if scan == LinkScan::Unresolved && active.is_empty() {
@@ -1568,6 +1570,9 @@ impl TerminalView {
             if let Some(range) = links::find(text, at)
                 && let Some(link) = resolve(&text[range.clone()])
             {
+                if scan == LinkScan::Plain && link.remote_path() {
+                    own = Some(text[range.clone()].to_owned());
+                }
                 let eligible = match scan {
                     LinkScan::Plain => link.native.is_some(),
                     // Remote paths can't be checked, so they join only for a mod that handles them.
@@ -1588,7 +1593,12 @@ impl TerminalView {
             Some(range)
         })?;
         // OSC 8 bypasses text detection. The URI is already the full destination.
-        let target = target.or_else(|| resolve(&hit.target)?.click(&active).map(LinkTarget::External))?;
+        let mut target = target.or_else(|| resolve(&hit.target)?.click(&active).map(LinkTarget::External))?;
+        if let (LinkTarget::External(click), Some(own)) = (&mut target, own.filter(|own| *own != hit.target)) {
+            for (_, link) in click.handlers.iter_mut().filter(|(_, link)| link["kind"] == "file") {
+                link["row"] = own.as_str().into();
+            }
+        }
         Some((target, hit.spans))
     }
 
@@ -1604,9 +1614,10 @@ impl TerminalView {
         let (col, row) = (x / f32::from(g.cell.width), y / f32::from(g.cell.height));
         let cwd = self.cwd.as_deref();
         // A remote terminal's files aren't here to check: a path it prints on one
-        // line counts. Lines it broke join only into a file that exists here, as
-        // for Ctrl-click: an unchecked join glues the next line's words on.
+        // line counts. Lines it broke join unchecked, as for Ctrl-click, which may
+        // glue the next line's words on: `row` then says what the row alone has.
         let remote = self.address.contains('/');
+        let mut own = None;
         use vt::LinkScan;
         let hit = g.vt.link_at(col as u16, row as u16, |text, at, scan| {
             let range = links::find(text, at)?;
@@ -1614,15 +1625,21 @@ impl TerminalView {
             if crate::mods::terminal_address(&text[range.clone()], &self.address).is_some() {
                 return None;
             }
-            let native = links::resolve(&text[range.clone()], cwd, remote).native;
+            let link = links::resolve(&text[range.clone()], cwd, remote);
+            if scan == LinkScan::Plain && link.remote_path() {
+                own = Some(text[range.clone()].to_owned());
+            }
             match scan {
-                LinkScan::Plain => remote || native.is_some(),
-                LinkScan::Joined => matches!(native, Some(links::Target::File(_))),
+                LinkScan::Plain => remote || link.native.is_some(),
+                LinkScan::Joined => matches!(link.native, Some(links::Target::File(_))) || link.remote_path(),
                 LinkScan::Unresolved => false,
             }
             .then_some(range)
         })?;
         let mut link = links::resolve(&hit.target, cwd, remote).describe()?;
+        if let Some(own) = own.filter(|own| *own != hit.target) {
+            link["row"] = own.into();
+        }
         link["text"] = hit.text.into();
         Some(link)
     }
@@ -3914,6 +3931,11 @@ mod tests {
                 assert_eq!(file.handlers[0].1["raw"], "/home/u/pro/name/image.png");
                 assert!(file.native.is_none());
                 assert_eq!(spans, vec![(0, 6, 19), (1, 4, 15)]);
+                // The row's own part comes along, for a join that was none; the menu gets the same.
+                let own = if row == 0.0 { "/home/u/pro/na" } else { "me/image.png" };
+                assert_eq!(file.handlers[0].1["row"], own);
+                let menu = view.menu_link(point(px(9.0 * col + 1.0), px(18.0 * row + 1.0))).unwrap();
+                assert_eq!((&menu["raw"], &menu["row"]), (&json!("/home/u/pro/name/image.png"), &json!(own)));
             }
             // A URL is never joined with the word below it.
             assert!(hit(view, 3.0, 3.0).is_none());

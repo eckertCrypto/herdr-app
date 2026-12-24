@@ -500,6 +500,8 @@ export interface LinkClick {
         kind: "file";
         raw: string;
         path: string | null;
+        /** The path on the clicked row alone, when `raw` joins rows of a remote terminal unchecked. */
+        row?: string;
         /** 1-based line from a plain path suffix, if present and valid. */
         line?: number;
         /** 1-based column from a plain path suffix, if present and valid and the line is valid. */
@@ -526,7 +528,7 @@ export type HandleLink = (click: LinkClick) => "handled" | "pass" | Promise<"han
  *  (a remote terminal's path, or a `file:` URL naming a missing file). */
 export type TerminalMenuLink =
   | { kind: "url"; raw: string; url: string; text: string }
-  | { kind: "file"; raw: string; path: string | null; line?: number; column?: number; text: string };
+  | { kind: "file"; raw: string; path: string | null; row?: string; line?: number; column?: number; text: string };
 
 /** The props this copy of the mod was given in the layout (or overlay).
  *  A layout's terminal_menu mod gets {tab: "pane", target: {pane: string, terminal: string, link: TerminalMenuLink | null}, overlay: string}.
