@@ -521,8 +521,7 @@ export interface LinkClick {
 export type HandleLink = (click: LinkClick) => "handled" | "pass" | Promise<"handled" | "pass">;
 
 /** The props this copy of the mod was given in the layout (or overlay).
- *  A layout's terminal_menu mod gets {tab: "pane", target: {pane: string, terminal: string, link?: LinkClick["link"]}, overlay: string}.
- *  link is the link under the pointer.
+ *  A layout's terminal_menu mod gets {tab: "pane", target: {pane: string, terminal: string}, overlay: string}.
  *  Target names the clicked pane/terminal, not necessarily the focused one; pass it to actions.
  *  Close the popup with closeOverlay(props().overlay). */
 /** Size is not a prop: root div/h_flex/v_flex.on_size_change reports logical px.
